@@ -1,0 +1,72 @@
+name: Build & Release CowFunkGuitar Android APK
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+
+      - name: Install Android SDK components (NDK & CMake)
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "cmake;3.22.1" \
+            "ndk;27.0.12077973"
+
+      - name: Assemble Android APK
+        env:
+          VER_NAME: "0.1.${{ github.run_number }}"
+          VER_CODE: "${{ github.run_number }}"
+        run: |
+          FULL_CODE=$((100 + VER_CODE))
+          gradle assembleDebug \
+            -PappVersionName="${VER_NAME}" \
+            -PappVersionCode="${FULL_CODE}" \
+            --no-daemon
+
+      - name: Upload CowFunkGuitar APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CowFunkGuitar-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish GitHub Release for Auto-Updates
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VER: "0.1.${{ github.run_number }}"
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "CowFunkGuitar-v${VER}.apk"
+          COMMIT_MSG=$(git log -1 --pretty=%B)
+          gh release create "v${VER}" "CowFunkGuitar-v${VER}.apk" \
+            --title "CowFunkGuitar Android v${VER}" \
+            --notes "Automated Android build v${VER} (supports in-app auto-update).
+
+          ### Latest Changes
+          ${COMMIT_MSG}" \
+            --latest
