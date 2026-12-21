@@ -2,19 +2,23 @@
 
 A low-latency Android sample-playback funk rhythm guitar instrument built with **Kotlin (Jetpack Compose)** for the UI and **C++17 (NDK) + Google Oboe** for the real-time audio engine.
 
-## Overview
-
-Instead of trying to synthesize clean electric guitar tone and muted 16th-note scratches from scratch, this app plays back **16-bit mono WAV samples** through a deterministic, sample-accurate sequencer and a lightweight real-time FX chain.
-
-### Key Components
-- **Sample-Playback Engine (`AudioEngine.cpp`):** 12-voice mono pool with linear pitch-shifting interpolation and per-string choke groups (strings D, G, B, high E, plus chucks and fret slides). Ringing notes are cut cleanly with a **4 ms linear fade-out** whenever a muted chuck or rest hits to eliminate DC clicks.
-- **16th-Note Auto-Strummer:** Sample-counted clock running directly inside Oboe's `onAudioReady` callback. Supports downstrokes, upstrokes, muted chucks, rests, swing, velocity accents, and configurable per-string micro-delay strum spread (8–32 ms).
-- **Round-Robin Chucks & Fret Slides:** Cycles through separate downstroke and upstroke muted-chuck recordings and probabilistically triggers short fret-slide noises on chord changes.
-- **Funk Chord Voicing Mapper (`FunkChordMapper.kt`):** Maps chord pads (`m7`, `9`, `13`, `7sus4`) to compact top-4-string shapes instead of wide piano triads.
-- **Funk FX Chain (`FunkFx.h`):**
+## Features
+- **Low-Latency Sample-Playback Engine (`AudioEngine.cpp`):** 12-voice mono pool with linear pitch-shifting interpolation, click-free voice stealing, and per-string choke groups (strings D, G, B, high E, plus chucks and fret slides). Ringing notes are cut cleanly with a **4 ms linear fade-out** whenever a muted chuck or rest hits.
+- **Sample-Accurate 16th-Note Auto-Strummer:** Sequencer clock runs directly inside Oboe's `onAudioReady` callback with downstrokes, upstrokes, muted chucks, rests, swing, velocity accents, and configurable per-string micro-delay strum spread (8–32 ms).
+- **Round-Robin Chucks & Fret Slides:** Cycles through separate downstroke and upstroke muted-chuck takes and probabilistically triggers short fret-slide noises on chord changes.
+- **Funk Chord Voicing Mapper (`FunkChordMapper.kt`):** Maps chord pads or incoming MIDI chords (`m7`, `9`, `13`, `7sus4`) to compact top-4-string shapes instead of wide piano triads.
+- **USB / Bluetooth MIDI Input (`MidiInputHandler.kt`):**
+  - **C2–D2 (MIDI 36–38):** Keyswitch groove presets
+  - **D#2 (MIDI 39):** Manual muted down-chuck
+  - **E2 (MIDI 40):** Mute / choke all strings
+  - **F2+ (MIDI 41+):** Single notes or held chords mapped to top-4-string funk voicings
+- **Real-Time Funk FX Chain (`FunkFx.h`):**
   1. Envelope-follower auto-wah (resonant bandpass biquad)
   2. Fast peak compressor with makeup gain
-  3. Mono-to-stereo chorus for width at the end of the chain
+  3. 64-tap clean 1x12 guitar cabinet IR (allocation-free FIR convolution)
+  4. Mono-to-stereo chorus for stereo width at the output stage
+- **In-App Custom WAV Sample Pack Import (`SamplePackManager.kt`):** Tap `WAV+` in the header to import your own 16-bit mono WAV recordings directly on your phone without rebuilding the APK.
+- **In-App Auto-Updater (`AndroidAppUpdater.kt`):** Automatically checks GitHub Releases on startup (or manually via the version pill) and downloads/installs new APKs.
 
 ## Real-Time Audio Guidelines (Do Not Violate)
 
@@ -25,23 +29,20 @@ When extending this codebase, keep these rules intact:
 
 ## Sample Pack Format
 
-Audio assets live in `app/src/main/assets/samples/` (uncompressed in the APK):
+Built-in samples live in `app/src/main/assets/samples/` (uncompressed in the APK) and can be overridden in-app via `WAV+`:
 - `note_<midi>.wav` — Clean single notes sampled every minor third (`50, 53, 56, 59, 62, 65, 68, 71, 74`), pitch-shifted ±1 semitone as needed.
 - `chuck_down_0..3.wav` — 4 round-robin downstroke muted scratches.
 - `chuck_up_0..3.wav` — 4 round-robin upstroke muted scratches.
 - `slide_0..1.wav` — Short fret-slide / string-noise one-shots.
 
-Placeholder prototype WAVs are already bundled. To regenerate them:
+To regenerate the built-in samples:
 ```bash
 python3 tools/generate_placeholder_samples.py
 ```
-For authentic tone, replace those files with real recorded 16-bit mono 48 kHz clean single-coil guitar samples using the same filenames.
 
 ## Build Requirements
 
-- Android Studio (or Gradle 8.5+ with JDK 17+)
+- Android Studio (or Gradle 8.8+ with JDK 21)
 - Android SDK API 35 (`compileSdk = 35`, `minSdk = 26`)
-- Android NDK + CMake 3.22.1+
+- Android NDK (`27.0.12077973`) + CMake `3.22.1`
 - Google Oboe `1.9.3` (fetched automatically via Gradle Prefab)
-
-Open `/home/antigravity/CowFunkGuitar` in Android Studio, sync Gradle, and run on a physical Android device for best AAudio low-latency performance.

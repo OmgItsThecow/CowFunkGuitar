@@ -58,6 +58,7 @@ bool AudioEngine::start() {
     sampleRate_ = (sr > 0) ? static_cast<float>(sr) : 48000.0f;
     wah_.setSampleRate(sampleRate_);
     comp_.setSampleRate(sampleRate_);
+    cabIr_.setSampleRate(sampleRate_);
     chorusFx_.setSampleRate(sampleRate_);
     samplesUntilNextStep_ = 0.0;
 
@@ -82,12 +83,23 @@ void AudioEngine::stop() {
     samplesUntilNextStep_ = 0.0;
     wah_.reset();
     comp_.reset();
+    cabIr_.reset();
     chorusFx_.reset();
     for (auto& v : voices_) {
         v.active = false;
         v.choking = false;
         v.sample = nullptr;
     }
+}
+
+void AudioEngine::clearSamples() {
+    stringSamples_.clear();
+    chuckDownSamples_.clear();
+    chuckUpSamples_.clear();
+    slideSamples_.clear();
+    chuckDownRR_ = 0;
+    chuckUpRR_ = 0;
+    slideRR_ = 0;
 }
 
 void AudioEngine::addStringSample(const uint8_t* wavBytes, size_t size, int rootMidiNote) {
@@ -390,6 +402,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     const float masterGain = masterGain_.load(std::memory_order_relaxed);
     wah_.setAmount(autoWah_.load(std::memory_order_relaxed));
     comp_.setAmount(compressor_.load(std::memory_order_relaxed));
+    cabIr_.setMix(cabMix_.load(std::memory_order_relaxed));
     chorusFx_.setMix(chorus_.load(std::memory_order_relaxed));
 
     const double base16thSamples = (60.0 / bpm) * 0.25 * static_cast<double>(sampleRate_);
@@ -443,9 +456,10 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
             }
         }
 
-        // 5. Funk FX chain: Auto-Wah -> Fast Compressor -> Stereo Chorus.
+        // 5. Funk FX chain: Auto-Wah -> Fast Compressor -> Clean Cab IR -> Stereo Chorus.
         mono = wah_.process(mono);
         mono = comp_.process(mono);
+        mono = cabIr_.process(mono);
         float outL = 0.0f, outR = 0.0f;
         chorusFx_.process(mono, outL, outR);
 

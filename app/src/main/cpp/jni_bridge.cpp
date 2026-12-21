@@ -2,14 +2,27 @@
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
 #include <cstdio>
+#include <fstream>
 #include <memory>
+#include <string>
 #include <vector>
 #include "AudioEngine.h"
 
 namespace {
 std::unique_ptr<cowfunk::AudioEngine> gEngine;
 
+bool readFileBytes(const std::string& fullPath, std::vector<uint8_t>& out) {
+    std::ifstream file(fullPath, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) return false;
+    const std::streamsize size = file.tellg();
+    if (size <= 0 || size > 32 * 1024 * 1024) return false;
+    file.seekg(0, std::ios::beg);
+    out.resize(static_cast<size_t>(size));
+    return static_cast<bool>(file.read(reinterpret_cast<char*>(out.data()), size));
+}
+
 bool readAssetBytes(AAssetManager* mgr, const char* path, std::vector<uint8_t>& out) {
+    if (!mgr) return false;
     AAsset* asset = AAssetManager_open(mgr, path, AASSET_MODE_BUFFER);
     if (!asset) return false;
     const off_t length = AAsset_getLength(asset);
@@ -22,54 +35,116 @@ bool readAssetBytes(AAssetManager* mgr, const char* path, std::vector<uint8_t>& 
     AAsset_close(asset);
     return read == length;
 }
+
+// Loads custom override from customDir/<filename> if present, otherwise falls back to APK assets.
+// Returns true if loaded; sets usedCustom=true if the user override was used.
+bool loadSampleWithOverride(
+    AAssetManager* mgr,
+    const std::string& customDir,
+    const char* filename,
+    std::vector<uint8_t>& out,
+    bool& usedCustom) {
+
+    usedCustom = false;
+    if (!customDir.empty()) {
+        std::string fullPath = customDir + "/" + filename;
+        if (readFileBytes(fullPath, out)) {
+            usedCustom = true;
+            return true;
+        }
+    }
+    std::string assetPath = std::string("samples/") + filename;
+    return readAssetBytes(mgr, assetPath.c_str(), out);
+}
+
+int loadAllSamples(cowfunk::AudioEngine& engine, AAssetManager* mgr, const std::string& customDir) {
+    engine.clearSamples();
+    int customLoaded = 0;
+    std::vector<uint8_t> bytes;
+    bool usedCustom = false;
+
+    const int stringRoots[] = {50, 53, 56, 59, 62, 65, 68, 71, 74};
+    for (int midi : stringRoots) {
+        char name[64];
+        snprintf(name, sizeof(name), "note_%d.wav", midi);
+        if (loadSampleWithOverride(mgr, customDir, name, bytes, usedCustom)) {
+            engine.addStringSample(bytes.data(), bytes.size(), midi);
+            if (usedCustom) customLoaded++;
+        }
+    }
+
+    for (int i = 0; i < 4; ++i) {
+        char downName[64];
+        char upName[64];
+        snprintf(downName, sizeof(downName), "chuck_down_%d.wav", i);
+        snprintf(upName, sizeof(upName), "chuck_up_%d.wav", i);
+        if (loadSampleWithOverride(mgr, customDir, downName, bytes, usedCustom)) {
+            engine.addChuckDownSample(bytes.data(), bytes.size());
+            if (usedCustom) customLoaded++;
+        }
+        if (loadSampleWithOverride(mgr, customDir, upName, bytes, usedCustom)) {
+            engine.addChuckUpSample(bytes.data(), bytes.size());
+            if (usedCustom) customLoaded++;
+        }
+    }
+
+    for (int i = 0; i < 2; ++i) {
+        char slideName[64];
+        snprintf(slideName, sizeof(slideName), "slide_%d.wav", i);
+        if (loadSampleWithOverride(mgr, customDir, slideName, bytes, usedCustom)) {
+            engine.addSlideSample(bytes.data(), bytes.size());
+            if (usedCustom) customLoaded++;
+        }
+    }
+
+    return customLoaded;
+}
 } // namespace
 
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
 Java_com_cowfunk_guitar_audio_NativeAudioEngine_nativeStart(
-    JNIEnv* env, jobject /*thiz*/, jobject assetManager) {
+    JNIEnv* env, jobject /*thiz*/, jobject assetManager, jstring customSamplesDir) {
+
+    std::string customDir;
+    if (customSamplesDir) {
+        const char* chars = env->GetStringUTFChars(customSamplesDir, nullptr);
+        if (chars) {
+            customDir = chars;
+            env->ReleaseStringUTFChars(customSamplesDir, chars);
+        }
+    }
 
     if (!gEngine) {
         gEngine = std::make_unique<cowfunk::AudioEngine>();
         AAssetManager* mgr = AAssetManager_fromJava(env, assetManager);
-
-        // Minimal prototype sample bank: minor-third intervals across top 4 strings.
-        const int stringRoots[] = {50, 53, 56, 59, 62, 65, 68, 71, 74};
-        std::vector<uint8_t> bytes;
-        for (int midi : stringRoots) {
-            char path[64];
-            snprintf(path, sizeof(path), "samples/note_%d.wav", midi);
-            if (readAssetBytes(mgr, path, bytes)) {
-                gEngine->addStringSample(bytes.data(), bytes.size(), midi);
-            }
-        }
-
-        // Round-robin muted chucks split by stroke direction.
-        for (int i = 0; i < 4; ++i) {
-            char downPath[64];
-            char upPath[64];
-            snprintf(downPath, sizeof(downPath), "samples/chuck_down_%d.wav", i);
-            snprintf(upPath, sizeof(upPath), "samples/chuck_up_%d.wav", i);
-            if (readAssetBytes(mgr, downPath, bytes)) {
-                gEngine->addChuckDownSample(bytes.data(), bytes.size());
-            }
-            if (readAssetBytes(mgr, upPath, bytes)) {
-                gEngine->addChuckUpSample(bytes.data(), bytes.size());
-            }
-        }
-
-        // Short fret slide / noise one-shots.
-        for (int i = 0; i < 2; ++i) {
-            char slidePath[64];
-            snprintf(slidePath, sizeof(slidePath), "samples/slide_%d.wav", i);
-            if (readAssetBytes(mgr, slidePath, bytes)) {
-                gEngine->addSlideSample(bytes.data(), bytes.size());
-            }
-        }
+        loadAllSamples(*gEngine, mgr, customDir);
     }
 
     return gEngine->start() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_cowfunk_guitar_audio_NativeAudioEngine_nativeReloadSamples(
+    JNIEnv* env, jobject /*thiz*/, jobject assetManager, jstring customSamplesDir) {
+
+    if (!gEngine) return 0;
+    std::string customDir;
+    if (customSamplesDir) {
+        const char* chars = env->GetStringUTFChars(customSamplesDir, nullptr);
+        if (chars) {
+            customDir = chars;
+            env->ReleaseStringUTFChars(customSamplesDir, chars);
+        }
+    }
+
+    // Safely stop stream before mutating sample vectors, then restart.
+    gEngine->stop();
+    AAssetManager* mgr = AAssetManager_fromJava(env, assetManager);
+    const int customCount = loadAllSamples(*gEngine, mgr, customDir);
+    gEngine->start();
+    return customCount;
 }
 
 JNIEXPORT void JNICALL
@@ -136,6 +211,11 @@ Java_com_cowfunk_guitar_audio_NativeAudioEngine_nativeSetAutoWah(JNIEnv*, jobjec
 JNIEXPORT void JNICALL
 Java_com_cowfunk_guitar_audio_NativeAudioEngine_nativeSetCompressor(JNIEnv*, jobject, jfloat amount) {
     if (gEngine) gEngine->setCompressor(amount);
+}
+
+JNIEXPORT void JNICALL
+Java_com_cowfunk_guitar_audio_NativeAudioEngine_nativeSetCabMix(JNIEnv*, jobject, jfloat mix) {
+    if (gEngine) gEngine->setCabMix(mix);
 }
 
 JNIEXPORT void JNICALL

@@ -44,6 +44,30 @@ object FunkChordMapper {
         return FunkChord(name = "$rootName${quality.suffix}", notes = notes)
     }
 
+    private val noteNames = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
+    // Detects a funk chord quality from held MIDI notes (single key -> m7, multi-key -> m7/9/13/7sus4)
+    // and maps it to a compact top-4-string voicing.
+    fun fromMidiNotes(heldNotes: Set<Int>): FunkChord? {
+        if (heldNotes.isEmpty()) return null
+        val sorted = heldNotes.sorted()
+        val root = sorted.first()
+        val rootPc = ((root % 12) + 12) % 12
+        val intervals = sorted.map { ((it - root) % 12 + 12) % 12 }.toSet()
+
+        val quality = when {
+            3 in intervals -> ChordQuality.M7
+            5 in intervals && 4 !in intervals -> ChordQuality.SUS4
+            9 in intervals -> ChordQuality.DOM13
+            4 in intervals -> ChordQuality.DOM9
+            else -> ChordQuality.M7
+        }
+
+        // Place root on D string region (MIDI 50..61) for tight neck-position voicings.
+        val rootOnD = 50 + ((rootPc - 2 + 12) % 12)
+        return buildChord(noteNames[rootPc], rootOnD, quality)
+    }
+
     val defaultPads: List<FunkChord> = listOf(
         buildChord("E", 52, ChordQuality.M7),
         buildChord("A", 57, ChordQuality.DOM13),

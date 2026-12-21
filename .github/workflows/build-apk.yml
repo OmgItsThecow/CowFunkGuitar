@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -40,10 +40,10 @@ jobs:
 
       - name: Assemble Android APK
         env:
-          VER_NAME: "0.1.${{ github.run_number }}"
+          VER_NAME: "1.0.${{ github.run_number }}"
           VER_CODE: "${{ github.run_number }}"
         run: |
-          FULL_CODE=$((100 + VER_CODE))
+          FULL_CODE=$((10000 + VER_CODE))
           gradle assembleDebug \
             -PappVersionName="${VER_NAME}" \
             -PappVersionCode="${FULL_CODE}" \
@@ -59,13 +59,13 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VER: "0.1.${{ github.run_number }}"
+          VER: "1.0.${{ github.run_number }}"
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk "CowFunkGuitar-v${VER}.apk"
           COMMIT_MSG=$(git log -1 --pretty=%B)
           gh release create "v${VER}" "CowFunkGuitar-v${VER}.apk" \
             --title "CowFunkGuitar Android v${VER}" \
-            --notes "Automated Android build v${VER} (supports in-app auto-update).
+            --notes "Automated Android release v${VER} (supports in-app auto-update).
 
           ### Latest Changes
           ${COMMIT_MSG}" \

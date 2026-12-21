@@ -68,6 +68,7 @@ public:
     void stop();
 
     // Sample loading (call from non-audio thread before start() or when stopped).
+    void clearSamples();
     void addStringSample(const uint8_t* wavBytes, size_t size, int rootMidiNote);
     void addChuckDownSample(const uint8_t* wavBytes, size_t size);
     void addChuckUpSample(const uint8_t* wavBytes, size_t size);
@@ -87,6 +88,7 @@ public:
     void setStrumSpreadMs(float ms) noexcept { strumSpreadMs_.store(ms, std::memory_order_relaxed); }
     void setAutoWah(float amount) noexcept { autoWah_.store(amount, std::memory_order_relaxed); }
     void setCompressor(float amount) noexcept { compressor_.store(amount, std::memory_order_relaxed); }
+    void setCabMix(float mix) noexcept { cabMix_.store(mix, std::memory_order_relaxed); }
     void setChorus(float mix) noexcept { chorus_.store(mix, std::memory_order_relaxed); }
     void setMasterGain(float gain) noexcept { masterGain_.store(gain, std::memory_order_relaxed); }
     int getCurrentStep() const noexcept { return currentStepAtomic_.load(std::memory_order_relaxed); }
@@ -137,6 +139,7 @@ private:
     // FX chain.
     EnvelopeAutoWah wah_;
     FastCompressor comp_;
+    CleanCabIR cabIr_;
     StereoChorus chorusFx_;
 
     // Lock-free UI -> Audio queue.
@@ -148,6 +151,7 @@ private:
     std::atomic<float> strumSpreadMs_{18.0f};
     std::atomic<float> autoWah_{0.35f};
     std::atomic<float> compressor_{0.45f};
+    std::atomic<float> cabMix_{0.65f};
     std::atomic<float> chorus_{0.25f};
     std::atomic<float> masterGain_{0.8f};
     std::atomic<int> currentStepAtomic_{0};

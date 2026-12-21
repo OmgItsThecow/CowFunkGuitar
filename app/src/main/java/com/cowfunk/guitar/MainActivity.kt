@@ -49,6 +49,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -58,13 +64,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cowfunk.guitar.audio.NativeAudioEngine
+import com.cowfunk.guitar.audio.SamplePackManager
+import com.cowfunk.guitar.midi.MidiInputHandler
+import com.cowfunk.guitar.model.FunkChord
 import com.cowfunk.guitar.model.FunkChordMapper
 import com.cowfunk.guitar.model.GrooveStep
 import com.cowfunk.guitar.model.StepType
 import com.cowfunk.guitar.ui.UpdateDialog
 import com.cowfunk.guitar.update.AndroidAppUpdater
 import com.cowfunk.guitar.update.ReleaseUpdateInfo
-import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -98,7 +106,8 @@ private fun formatVoicing(notes: IntArray): String =
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        NativeAudioEngine.nativeStart(assets)
+        val customDir = SamplePackManager.getCustomSamplesDir(this).absolutePath
+        NativeAudioEngine.nativeStart(assets, customDir)
 
         setContent {
             MaterialTheme(
@@ -139,14 +148,77 @@ fun FunkGuitarScreen() {
     var strumSpreadMs by remember { mutableFloatStateOf(18f) }
     var autoWah by remember { mutableFloatStateOf(0.35f) }
     var compressor by remember { mutableFloatStateOf(0.45f) }
+    var cabMix by remember { mutableFloatStateOf(0.65f) }
     var chorus by remember { mutableFloatStateOf(0.25f) }
 
     var selectedChordIdx by remember { mutableIntStateOf(0) }
+    var activeChordLabel by remember { mutableStateOf(FunkChordMapper.defaultPads[0].name) }
     var selectedGroove by remember { mutableStateOf("Classic 16th") }
     var steps by remember {
         mutableStateOf(FunkChordMapper.grooves["Classic 16th"]!!.toList())
     }
     var playheadStep by remember { mutableIntStateOf(0) }
+
+    // MIDI & Sample Pack state
+    var midiDeviceCount by remember { mutableIntStateOf(0) }
+    var customSampleCount by remember { mutableIntStateOf(SamplePackManager.countCustomSamples(context)) }
+    var showSampleDialog by remember { mutableStateOf(false) }
+
+    val wavPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val (imported, ignored) = withContext(Dispatchers.IO) {
+                SamplePackManager.importWavUris(context, uris)
+            }
+            val customDir = SamplePackManager.getCustomSamplesDir(context).absolutePath
+            val loaded = withContext(Dispatchers.IO) {
+                NativeAudioEngine.nativeReloadSamples(context.assets, customDir)
+            }
+            customSampleCount = SamplePackManager.countCustomSamples(context)
+            if (isPlaying) {
+                NativeAudioEngine.nativeSetPlaying(true)
+            }
+            val msg = buildString {
+                append("Imported $imported WAV(s), active custom: $loaded/19")
+                if (ignored > 0) append(" ($ignored skipped: check filenames)")
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val grooveNames = remember { FunkChordMapper.grooves.keys.toList() }
+
+    DisposableEffect(context) {
+        val midiHandler = MidiInputHandler(
+            context = context,
+            onChordSelected = { chord: FunkChord ->
+                NativeAudioEngine.nativeSetChord(
+                    chord.notes[0], chord.notes[1], chord.notes[2], chord.notes[3]
+                )
+                activeChordLabel = chord.name
+                selectedChordIdx = FunkChordMapper.defaultPads.indexOfFirst { it.name == chord.name }
+                if (!isPlaying) {
+                    NativeAudioEngine.nativeTriggerStrum(true, 0.9f)
+                }
+            },
+            onGrooveKeyswitch = { idx ->
+                val name = grooveNames.getOrNull(idx) ?: return@MidiInputHandler
+                val pattern = FunkChordMapper.grooves[name] ?: return@MidiInputHandler
+                selectedGroove = name
+                steps = pattern.toList()
+                pattern.forEachIndexed { stepIdx, s ->
+                    NativeAudioEngine.nativeSetStep(stepIdx, s.type.id, s.velocity)
+                }
+            },
+            onManualChuck = { vel -> NativeAudioEngine.nativeTriggerChuck(true, vel) },
+            onChokeAll = { NativeAudioEngine.nativeChokeAll() },
+            onDeviceCountChanged = { count -> midiDeviceCount = count }
+        )
+        midiHandler.start()
+        onDispose { midiHandler.stop() }
+    }
 
     // Auto-update state
     var pendingUpdate by remember { mutableStateOf<ReleaseUpdateInfo?>(null) }
@@ -158,7 +230,7 @@ fun FunkGuitarScreen() {
 
     // Push initial UI defaults to the native engine so chord/FX match on first tap.
     LaunchedEffect(Unit) {
-        val initChord = FunkChordMapper.defaultPads[selectedChordIdx]
+        val initChord = FunkChordMapper.defaultPads[0]
         NativeAudioEngine.nativeSetChord(
             initChord.notes[0], initChord.notes[1], initChord.notes[2], initChord.notes[3]
         )
@@ -170,6 +242,7 @@ fun FunkGuitarScreen() {
         NativeAudioEngine.nativeSetStrumSpreadMs(strumSpreadMs)
         NativeAudioEngine.nativeSetAutoWah(autoWah)
         NativeAudioEngine.nativeSetCompressor(compressor)
+        NativeAudioEngine.nativeSetCabMix(cabMix)
         NativeAudioEngine.nativeSetChorus(chorus)
 
         if (autoCheckEnabled) {
@@ -188,7 +261,72 @@ fun FunkGuitarScreen() {
         }
     }
 
-    val activeChord = FunkChordMapper.defaultPads[selectedChordIdx]
+    if (showSampleDialog) {
+        AlertDialog(
+            onDismissRequest = { showSampleDialog = false },
+            containerColor = StudioColors.Card,
+            titleContentColor = StudioColors.TextPrimary,
+            textContentColor = StudioColors.TextMuted,
+            title = {
+                Text("CUSTOM WAV SAMPLE PACK", fontSize = 15.sp, fontWeight = FontWeight.Black)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Loaded custom overrides: $customSampleCount / 19",
+                        color = StudioColors.Amber,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Import 16-bit mono 44.1/48 kHz WAVs using these exact filenames to replace the built-in samples:",
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        "• note_50.wav .. note_74.wav (every 3 semitones: 50,53,56,59,62,65,68,71,74)\n" +
+                        "• chuck_down_0..3.wav & chuck_up_0..3.wav\n" +
+                        "• slide_0.wav, slide_1.wav",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp,
+                        color = StudioColors.TextPrimary
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showSampleDialog = false
+                    wavPickerLauncher.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*"))
+                }) {
+                    Text("IMPORT WAVS", color = StudioColors.Amber, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (customSampleCount > 0) {
+                        TextButton(onClick = {
+                            showSampleDialog = false
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    SamplePackManager.clearCustomSamples(context)
+                                    val customDir = SamplePackManager.getCustomSamplesDir(context).absolutePath
+                                    NativeAudioEngine.nativeReloadSamples(context.assets, customDir)
+                                }
+                                customSampleCount = 0
+                                if (isPlaying) NativeAudioEngine.nativeSetPlaying(true)
+                                Toast.makeText(context, "Restored built-in sample pack", Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
+                            Text("RESET", color = StudioColors.Coral)
+                        }
+                    }
+                    TextButton(onClick = { showSampleDialog = false }) {
+                        Text("CLOSE", color = StudioColors.TextMuted)
+                    }
+                }
+            }
+        )
+    }
 
     pendingUpdate?.let { info ->
         UpdateDialog(
@@ -266,7 +404,12 @@ fun FunkGuitarScreen() {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -286,7 +429,8 @@ fun FunkGuitarScreen() {
                     )
                 }
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StatusPill("${bpm.toInt()} BPM", StudioColors.Amber)
@@ -294,7 +438,30 @@ fun FunkGuitarScreen() {
                         if (isPlaying) "STEP ${"%02d".format(playheadStep + 1)}/16" else "STOPPED",
                         if (isPlaying) StudioColors.Teal else StudioColors.TextMuted
                     )
-                    StatusPill(activeChord.name, StudioColors.Gold)
+                    StatusPill(activeChordLabel, StudioColors.Gold)
+                    if (midiDeviceCount > 0) {
+                        StatusPill("MIDI:$midiDeviceCount", StudioColors.Teal)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF0D1015))
+                            .border(
+                                1.dp,
+                                if (customSampleCount > 0) StudioColors.Teal.copy(alpha = 0.5f) else StudioColors.CardBorder,
+                                RoundedCornerShape(6.dp)
+                            )
+                            .clickable { showSampleDialog = true }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = if (customSampleCount > 0) "WAV $customSampleCount/19" else "WAV+",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (customSampleCount > 0) StudioColors.Teal else StudioColors.TextMuted
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -399,6 +566,7 @@ fun FunkGuitarScreen() {
                                     .clickable {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         selectedChordIdx = idx
+                                        activeChordLabel = chord.name
                                         NativeAudioEngine.nativeSetChord(
                                             chord.notes[0], chord.notes[1], chord.notes[2], chord.notes[3]
                                         )
@@ -630,7 +798,7 @@ fun FunkGuitarScreen() {
         }
 
         // Feel & FX Card (2-column compact sliders)
-        SectionCard(title = "FEEL & FX CHAIN", subtitle = "WAH → COMP → CHORUS") {
+        SectionCard(title = "FEEL & FX CHAIN", subtitle = "WAH → COMP → CAB → CHORUS") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -701,6 +869,22 @@ fun FunkGuitarScreen() {
                         compressor = it
                         NativeAudioEngine.nativeSetCompressor(it)
                     }
+                    ParamTile(
+                        label = "CAB IR",
+                        valueText = "${(cabMix * 100).toInt()}%",
+                        value = cabMix,
+                        range = 0f..1f,
+                        accent = StudioColors.Gold,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        cabMix = it
+                        NativeAudioEngine.nativeSetCabMix(it)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     ParamTile(
                         label = "CHORUS",
                         valueText = "${(chorus * 100).toInt()}%",
