@@ -29,13 +29,12 @@ When extending this codebase, keep these rules intact:
 
 ## Sample Pack Format
 
-Built-in samples live in `app/src/main/assets/samples/` (uncompressed in the APK) and can be overridden in-app via `WAV+`:
-- `note_<midi>.wav` — Clean single notes sampled every minor third (`50, 53, 56, 59, 62, 65, 68, 71, 74`), pitch-shifted ±1 semitone as needed.
-- `chuck_down_0..3.wav` — 4 round-robin downstroke muted scratches.
-- `chuck_up_0..3.wav` — 4 round-robin upstroke muted scratches.
-- `slide_0..1.wav` — Short fret-slide / string-noise one-shots.
+Built-in samples live in `app/src/main/assets/samples/` (uncompressed in the APK, ~1.4 MB total) and can be overridden in-app via `WAV+`:
+- `note_<midi>.wav` — Real recorded clean Fender electric guitar single notes (CC0-1.0, FreePats `electric-guitar-FSBS-clean`) mapped every minor third (`50, 53, 56, 59, 62, 65, 68, 71, 74`), converted to 48 kHz 16-bit mono WAV.
+- `chuck_down_0..3.wav` & `chuck_up_0..3.wav` — Real recorded electric guitar multi-string muted scratches (CC0-1.0, Karoryfer `shinyguitar`), 4 round-robin takes per stroke direction.
+- `slide_0..1.wav` — Real recorded electric guitar fret/release noises (CC0-1.0, Karoryfer `shinyguitar`).
 
-To regenerate the built-in samples:
+To regenerate fallback synthetic samples if needed:
 ```bash
 python3 tools/generate_placeholder_samples.py
 ```
