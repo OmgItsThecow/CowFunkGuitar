@@ -1,8 +1,15 @@
 # CowFunkGuitar
 
-A low-latency Android sample-playback funk rhythm guitar instrument built with **Kotlin (Jetpack Compose)** for the UI and **C++17 (NDK) + Google Oboe** for the real-time audio engine.
+A low-latency Android sample-playback funk rhythm guitar instrument built with **Kotlin (Jetpack Compose)** and **C++17 (NDK) + Google Oboe**.
+
+## Download
+
+- **Supported platforms:** Android 8.0+ (`minSdk = 26`, `compileSdk = 35`) — `arm64-v8a`, `armeabi-v7a`, `x86_64`
+- **Latest release:** [CowFunkGuitar Releases (`v1.0.4`)](https://github.com/OmgItsThecow/CowFunkGuitar/releases/latest)
+- **Artifact:** Android APK (`CowFunkGuitar-v<version>.apk`, debug-signed, supports in-app auto-update)
 
 ## Features
+
 - **Low-Latency Sample-Playback Engine (`AudioEngine.cpp`):** 12-voice mono pool with linear pitch-shifting interpolation, click-free voice stealing, and per-string choke groups (strings D, G, B, high E, plus chucks and fret slides). Ringing notes are cut cleanly with a **4 ms linear fade-out** whenever a muted chuck or rest hits.
 - **Sample-Accurate 16th-Note Auto-Strummer:** Sequencer clock runs directly inside Oboe's `onAudioReady` callback with downstrokes, upstrokes, muted chucks, rests, swing, velocity accents, and configurable per-string micro-delay strum spread (8–32 ms).
 - **Round-Robin Chucks & Fret Slides:** Cycles through separate downstroke and upstroke muted-chuck takes and probabilistically triggers short fret-slide noises on chord changes.
@@ -39,9 +46,20 @@ To regenerate fallback synthetic samples if needed:
 python3 tools/generate_placeholder_samples.py
 ```
 
-## Build Requirements
+## Build & Setup
 
-- Android Studio (or Gradle 8.8+ with JDK 21)
-- Android SDK API 35 (`compileSdk = 35`, `minSdk = 26`)
-- Android NDK (`27.0.12077973`) + CMake `3.22.1`
+Requirements:
+- Android Studio or Gradle `8.8+` with JDK `21`
+- Android SDK API `35` (`compileSdk = 35`, `minSdk = 26`)
+- Android NDK `27.0.12077973` + CMake `3.22.1`
 - Google Oboe `1.9.3` (fetched automatically via Gradle Prefab)
+
+```bash
+gradle assembleDebug --no-daemon
+```
+
+The APK is output to `app/build/outputs/apk/debug/app-debug.apk`. Automated CI builds & GitHub Releases run via [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml).
+
+## Part of the Cow Music Suite
+
+Explore all apps in the suite at [omgitsthecow.github.io](https://omgitsthecow.github.io).
