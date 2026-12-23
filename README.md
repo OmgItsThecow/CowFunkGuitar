@@ -1,3 +1,5 @@
+[English](README.md) | [Español](README.es.md)
+
 # CowFunkGuitar
 
 A low-latency Android sample-playback funk rhythm guitar instrument built with **Kotlin (Jetpack Compose)** and **C++17 (NDK) + Google Oboe**.
