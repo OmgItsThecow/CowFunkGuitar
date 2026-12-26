@@ -82,8 +82,8 @@ class FastCompressor {
 public:
     void setSampleRate(float sr) noexcept {
         sampleRate_ = sr > 1000.0f ? sr : 48000.0f;
-        attackCoeff_ = 1.0f - std::exp(-1.0f / (sampleRate_ * 0.00025f));
-        releaseCoeff_ = 1.0f - std::exp(-1.0f / (sampleRate_ * 0.014f));
+        attackCoeff_ = 1.0f - std::exp(-1.0f / (sampleRate_ * 0.008f));
+        releaseCoeff_ = 1.0f - std::exp(-1.0f / (sampleRate_ * 0.110f));
     }
 
     void setAmount(float amount) noexcept { amount_ = clamp(amount, 0.0f, 1.0f); }
@@ -215,9 +215,9 @@ private:
     void buildImpulse(float sr) noexcept {
         // Synthesize a minimum-ish phase windowed bandpass + speaker resonance kernel.
         // Center around tap 8 for low latency (~0.17 ms group delay).
-        const float fLow = 110.0f / sr;
-        const float fHigh = std::min(5200.0f, sr * 0.42f) / sr;
-        const float fMid = 2300.0f / sr;
+        const float fLow = 95.0f / sr;
+        const float fHigh = std::min(5800.0f, sr * 0.42f) / sr;
+        const float fMid = 2500.0f / sr;
         const int center = 8;
 
         float energy = 0.0f;
@@ -228,10 +228,10 @@ private:
             const float sincLo = (m == 0.0f) ? (2.0f * fLow)  : (std::sin(2.0f * kPi * fLow * m)  / (kPi * m));
             float h = sincHi - sincLo;
 
-            // Add subtle speaker cone presence resonance around 2.3 kHz for funk sparkle
+            // Subtle speaker cone presence resonance around 2.5 kHz for funk sparkle
             if (n >= center) {
                 const float t = static_cast<float>(n - center);
-                h += 0.09f * std::exp(-t * 0.14f) * std::cos(2.0f * kPi * fMid * t);
+                h += 0.03f * std::exp(-t * 0.14f) * std::cos(2.0f * kPi * fMid * t);
             }
 
             // Asymmetric Hann-like decay window
